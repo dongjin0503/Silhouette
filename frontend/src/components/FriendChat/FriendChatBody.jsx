@@ -444,24 +444,48 @@ export default function FriendChatBody({ onOpenProfile, onOpenRoom, hidden = fal
                   <p className={styles.sidebarEmpty}>참여 중인 채팅방이 없습니다.</p>
                 )}
 
-                {myRoomList.map((room) => (
-                  <button
-                    type="button"
-                    className={styles.sidebarRoom}
-                    key={room.chat_room_seq}
-                    onClick={() => openChatRoom(room.chat_room_seq)}
-                  >
-                    <div className={styles.sidebarRoomTop}>
-                      <strong>{room.room_name || room.partner_nick || '채팅방'}</strong>
+                {myRoomList.map((room) => {
+                  const type = String(room.room_type || room.roomType || '').toUpperCase().trim();
+                  const isBlind = type === 'BLIND';
+                  const isIdeal = type === 'IDEAL';
 
-                      {room.unread_count > 0 && (
-                        <span className={styles.sidebarUnread}>{room.unread_count}</span>
-                      )}
-                    </div>
+                  const roomTypeClass = isBlind
+                    ? styles.roomBlind
+                    : isIdeal
+                    ? styles.roomIdeal
+                    : styles.roomNormal;
 
-                    <span>{room.last_message || '대화를 시작해보세요.'}</span>
-                  </button>
-                ))}
+                  const roomLabel = isBlind ? 'blind' : isIdeal ? 'ideal' : 'normal';
+                  const roomLabelClass = isBlind
+                    ? styles.roomLabelBlind
+                    : isIdeal
+                    ? styles.roomLabelIdeal
+                    : styles.roomLabelNormal;
+
+                  return (
+                    <button
+                      type="button"
+                      className={`${styles.sidebarRoom} ${roomTypeClass}`}
+                      key={room.chat_room_seq}
+                      onClick={() => openChatRoom(room.chat_room_seq)}
+                    >
+                      <div className={styles.sidebarRoomTop}>
+                        <strong>{room.room_name || room.partner_nick || '채팅방'}</strong>
+
+                        <div className={styles.sidebarRoomRight}>
+                          {room.unread_count > 0 && (
+                            <span className={styles.sidebarUnread}>{room.unread_count}</span>
+                          )}
+                          <span className={`${styles.roomTypeLabel} ${roomLabelClass}`}>
+                            {roomLabel}
+                          </span>
+                        </div>
+                      </div>
+
+                      <span>{room.last_message || '대화를 시작해보세요.'}</span>
+                    </button>
+                  );
+                })}
               </div>
             </>
           )}

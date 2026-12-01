@@ -183,7 +183,7 @@ public class IdealMatchingService {
         dao.insertChatRoom(dto);    // dto.chatRoomSeq 채워짐
 
         int room = dto.getChatRoomSeq();
-        dao.insertParticipant(room, me, "OWNER");
+        dao.insertParticipant(room, me, "MEMBER");
         dao.insertParticipant(room, target, "MEMBER");
         dao.insertChatRoomList(room, me);
         dao.insertChatRoomList(room, target);

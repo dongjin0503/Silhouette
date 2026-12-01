@@ -318,6 +318,10 @@ public class ChattingService {
 
 
     public void inviteMember(Long roomSeq, Long inviterSeq, Long inviteeSeq) {
+        ChattingRoomDTO room = chattingDAO.selectRoomBySeq(roomSeq);
+        if (room != null && ("IDEAL".equals(room.getRoom_type()) || "BLIND".equals(room.getRoom_type()))) {
+            throw new IllegalArgumentException("이상형 및 블라인드 매칭 채팅방에는 다른 회원을 초대할 수 없습니다.");
+        }
         if (inviterSeq.equals(inviteeSeq)) {
             throw new IllegalArgumentException("자기 자신은 초대할 수 없습니다.");
         }
@@ -413,6 +417,7 @@ public class ChattingService {
         // 남아 있는 참여자가 없는지 확인
         if (chattingDAO.countJoinedParticipants(roomSeq) == 0) {
             chattingDAO.cancelRoomInvitations(roomSeq);
+            chattingDAO.closeRoomLists(roomSeq);
             chattingDAO.deleteChatRoom(roomSeq);
         }
     }
@@ -463,6 +468,10 @@ public class ChattingService {
     }
     
     public boolean isRoomOwner(Long roomSeq, Long memberSeq) {
+        ChattingRoomDTO room = chattingDAO.selectRoomBySeq(roomSeq);
+        if (room != null && ("IDEAL".equals(room.getRoom_type()) || "BLIND".equals(room.getRoom_type()))) {
+            return false;
+        }
         return chattingDAO.isRoomOwner(roomSeq, memberSeq) > 0;
     }
 

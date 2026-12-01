@@ -440,7 +440,7 @@ public class BlindChatService {
             // 일반 채팅방 생성 (채팅 기능 규칙: CHAT_ROOM + CHAT_PARTICIPANT + CHAT_ROOM_LIST)
             dao.insertChatRoom(room);   // linkedChatRoomSeq 채워짐
             long chatRoomSeq = room.getLinkedChatRoomSeq();
-            dao.insertChatParticipant(chatRoomSeq, room.getMemberSeq1(), "OWNER");
+            dao.insertChatParticipant(chatRoomSeq, room.getMemberSeq1(), "MEMBER");
             dao.insertChatParticipant(chatRoomSeq, room.getMemberSeq2(), "MEMBER");
             dao.insertChatRoomList(chatRoomSeq, room.getMemberSeq1());
             dao.insertChatRoomList(chatRoomSeq, room.getMemberSeq2());

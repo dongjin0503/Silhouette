@@ -41,6 +41,7 @@ const Chatting = ({ embedded = false, roomId: roomIdProp, onBack }) => {
   const [friendsLoaded, setFriendsLoaded] = useState(false);       // 친구 목록 조회 완료 여부
   const [inviteMessage, setInviteMessage] = useState('');
   const [roomName, setRoomName] = useState('');
+  const [roomType, setRoomType] = useState('');
   const [isOwner, setIsOwner] = useState(false);
   const [showUploadMenu, setShowUploadMenu] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -50,6 +51,9 @@ const Chatting = ({ embedded = false, roomId: roomIdProp, onBack }) => {
  
   // 매칭으로 연결된 방(이상형 / 블라인드 GO)이면 상대 프로필 (일반 채팅방이면 null → 사이드 패널 숨김)
   const [idealPartner, setIdealPartner] = useState(null);
+
+  // 이상형 매칭 또는 블라인드 매칭 채팅방 여부 (초대 불가, 방장 없음, 둘 다 나가면 영구 삭제)
+  const isMatchingRoom = roomType === 'IDEAL' || roomType === 'BLIND' || Boolean(idealPartner);
  
  
   // 파일 및 사진 여러 개 전송 대기 상태
@@ -101,7 +105,7 @@ const Chatting = ({ embedded = false, roomId: roomIdProp, onBack }) => {
     );
   };
  
-  // 채팅방 이름 가져오기
+  // 채팅방 이름 및 타입 가져오기
   useEffect(() => {
     const fetchRoomName = async () => {
       try {
@@ -111,8 +115,15 @@ const Chatting = ({ embedded = false, roomId: roomIdProp, onBack }) => {
           (item) => Number(item.chat_room_seq) === Number(roomId)
         );
  
-        if (room && room.room_name) {
-          setRoomName(room.room_name);
+        if (room) {
+          if (room.room_name) {
+            setRoomName(room.room_name);
+          } else {
+            setRoomName('채팅방');
+          }
+          if (room.room_type || room.roomType) {
+            setRoomType(String(room.room_type || room.roomType).toUpperCase().trim());
+          }
         } else {
           setRoomName('채팅방');
         }
@@ -133,7 +144,14 @@ const Chatting = ({ embedded = false, roomId: roomIdProp, onBack }) => {
     let ignore = false;
  
     getIdealPartner(roomId)
-      .then(({ data }) => { if (!ignore) setIdealPartner(data); })
+      .then(({ data }) => {
+        if (!ignore) {
+          setIdealPartner(data);
+          if (data?.roomType) {
+            setRoomType(String(data.roomType).toUpperCase().trim());
+          }
+        }
+      })
       .catch(() => { if (!ignore) setIdealPartner(null); });
  
     return () => { ignore = true; };
@@ -1028,7 +1046,7 @@ const Chatting = ({ embedded = false, roomId: roomIdProp, onBack }) => {
   };
 
   return (
-    <div className={`${styles.silhouetteContainer} ${embedded ? styles.embeddedContainer : ''} ${idealPartner ? styles.withPartnerPanel : ''}`}>
+    <div className={`${styles.silhouetteContainer} ${embedded ? styles.embeddedContainer : ''}`}>
       <div className={`${styles.chatWrapper} ${embedded ? styles.embeddedWrapper : ''}`}>
  
         {/* 채팅방 헤더 */}
@@ -1113,14 +1131,16 @@ const Chatting = ({ embedded = false, roomId: roomIdProp, onBack }) => {
           <div className={styles.menuPanel}>
  
             <div className={styles.menuActions}>
-              <button
-                type="button"
-                className={styles.menuActionButton}
-                onClick={() => setShowInvite((prev) => !prev)}
-              >
-                <span>＋</span>
-                {showInvite ? '초대 닫기' : '사람 초대'}
-              </button>
+              {!isMatchingRoom && (
+                <button
+                  type="button"
+                  className={styles.menuActionButton}
+                  onClick={() => setShowInvite((prev) => !prev)}
+                >
+                  <span>＋</span>
+                  {showInvite ? '초대 닫기' : '사람 초대'}
+                </button>
+              )}
  
               <button
                 type="button"
@@ -1131,7 +1151,7 @@ const Chatting = ({ embedded = false, roomId: roomIdProp, onBack }) => {
                 채팅방 나가기
               </button>
  
-              {isOwner && (
+              {isOwner && !isMatchingRoom && (
                 <button
                   type="button"
                   className={`${styles.menuActionButton} ${styles.deleteButton}`}
@@ -1144,7 +1164,7 @@ const Chatting = ({ embedded = false, roomId: roomIdProp, onBack }) => {
             </div>
  
             {/* 회원 초대 */}
-            {showInvite && (
+            {showInvite && !isMatchingRoom && (
               <div className={styles.invitePanel}>
                 <div className={styles.inviteSearch}>
                   <input
@@ -1214,7 +1234,7 @@ const Chatting = ({ embedded = false, roomId: roomIdProp, onBack }) => {
                     {member.nickname || member.login_id}
                     {Number(member.member_seq ?? member.memberSeq) === Number(memberSeq) && ' (나)'}
                   </strong>
-                  {member.participant_role === 'OWNER' && (
+                  {member.participant_role === 'OWNER' && !isMatchingRoom && (
                     <span className={styles.ownerBadge}>방장</span>
                   )}
                   {friendsLoaded
@@ -1520,41 +1540,6 @@ const Chatting = ({ embedded = false, roomId: roomIdProp, onBack }) => {
         </form>
  
       </div>
- 
-      {/* 매칭 방(이상형 / 블라인드 GO)일 때만: 상대 프로필 사이드 패널 */}
-      {idealPartner && (
-        <aside className={styles.partnerPanel}>
-          <div className={styles.partnerBadge}>
-            {idealPartner.roomType === 'BLIND' ? '🎭 블라인드 매칭 · 서로 GO!' : '💖 이상형 매칭'}
-          </div>
- 
-          <div className={styles.partnerAvatar}>👤</div>
-          <h3 className={styles.partnerName}>{idealPartner.nickname}</h3>
-          <p className={styles.partnerMeta}>
-            {idealPartner.age}세
-            {idealPartner.mbti && ` · ${idealPartner.mbti}`}
-            {idealPartner.job && ` · ${idealPartner.job}`}
-          </p>
- 
-          <div className={styles.partnerSection}>
-            <span className={styles.partnerLabel}>자기소개</span>
-            <p className={styles.partnerIntro}>
-              {idealPartner.introduction || '아직 자기소개가 없어요.'}
-            </p>
-          </div>
- 
-          {idealPartner.hobby && (
-            <div className={styles.partnerSection}>
-              <span className={styles.partnerLabel}>취미</span>
-              <div className={styles.partnerTags}>
-                {idealPartner.hobby.split(',').filter(Boolean).map((hobby) => (
-                  <span key={hobby} className={styles.partnerTag}>{hobby}</span>
-                ))}
-              </div>
-            </div>
-          )}
-        </aside>
-      )}
  
       {/* 회원 프로필 팝업 (대화창 / 참여 중인 회원 목록에서 클릭) */}
       {profileTargetSeq && (
