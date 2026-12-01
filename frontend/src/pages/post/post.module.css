@@ -79,3 +79,24 @@
     font-weight: 800;
     box-shadow: 0 4px 12px rgba(249, 168, 212, 0.4);
 }
+
+
+/* 첨부파일 펼쳐보기 버튼 */
+.fileToggleBtn {
+    align-self: flex-start;
+    margin-top: 6px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--card-border, rgba(0, 0, 0, 0.15));
+    background: transparent;
+    color: var(--text-sub, inherit);
+    font-size: 0.85rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.fileToggleBtn:hover {
+    border-color: var(--accent-pink, #f472b6);
+    color: var(--accent-pink, #f472b6);
+}

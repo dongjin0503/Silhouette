@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import styles from './postlist.module.css';
 import Client from '../../api/client';
 import useAuthStore from '../../stores/useAuthStore';
+import toast from '../../utils/toast';
 import FaqList from './faqlist';   // FAQ 목록
 import QnaList from './qnalist';   // ✅ Q&A 목록
 /* =========================================================
@@ -145,8 +146,16 @@ function PostList({ boardType = 'free' }) {
     const showWriteBtn = isNotice ? isAdmin : true;
 
     const goDetail = (item) => {
-        if (isNotice) navigate(`/post/notice/${item.noticeSeq}`);
-        else navigate(`/post/detail/${item.postSeq}`);
+        if (isNotice) {
+            navigate(`/post/notice/${item.noticeSeq}`);
+            return;
+        }
+        if (!token) {
+            toast.warning('로그인이 필요한 서비스입니다.');
+            navigate('/login');
+            return;
+        }
+        navigate(`/post/detail/${item.postSeq}`);
     };
 
     const showCategoryCol = isPostBoard && !isAnon;

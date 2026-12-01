@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import styles from './postdetail.module.css';
 import Client from '../../api/client';
@@ -15,6 +15,7 @@ import toast from '../../utils/toast';
    - 추천 토글 (1인 1회)
    - 🔖 북마크 토글 (토큰 방식, 마이페이지에서 목록 확인)
    - 작성자 사진 · 닉네임 클릭 → 프로필 팝업 (친구 추가)
+   - 📎 첨부파일: 댓글 바로 위에 표시, 많으면 펼쳐보기 / 접기
    - 댓글 / 대댓글 등록 · 수정 · 삭제
    - 본인 글 수정 · 삭제
    - 익명게시판 글: 글 작성자 · 댓글 작성자 모두 '익명' 표시 (사진 · 프로필 팝업 없음)
@@ -23,6 +24,7 @@ import toast from '../../utils/toast';
 
 const MAX_COMMENT = 1000;
 const ANON_NAME = '익명';
+const FILE_PREVIEW_COUNT = 2;   // 첨부파일 처음에 보여줄 개수 (나머지는 펼쳐보기)
 
 // "2026-11-19T15:30:12.123" → "2026-11-19 15:30"
 const formatDate = (value) => {
@@ -41,13 +43,18 @@ const isEnter = (e) => e.key === 'Enter' && !e.nativeEvent.isComposing;
 function PostDetail() {
     const { id } = useParams();   // 주소의 글 번호 (/post/detail/5 → "5")
     const navigate = useNavigate();
-    const { id: loginId, token } = useAuthStore();
+    const { token, logout } = useAuthStore();
+    const redirectedRef = useRef(false);
 
     // 서버에서 받아올 데이터
     const [post, setPost] = useState(null);
+    const [loadedKey, setLoadedKey] = useState(null);
     const [files, setFiles] = useState([]);
     const [comments, setComments] = useState([]);
     const [hasLiked, setHasLiked] = useState(false);
+
+    const requestKey = token ? `${id}:${token}` : null;
+    const loading = Boolean(token) && loadedKey !== requestKey;
 
     // 댓글 화면 상태
     const [commentText, setCommentText] = useState('');      // 새 댓글 입력
@@ -57,10 +64,11 @@ function PostDetail() {
     const [editText, setEditText] = useState('');            // 수정 입력
     const [submitting, setSubmitting] = useState(false);     // 중복 클릭 방지
 
-    // 프로필 팝업 · 북마크 상태
+    // 프로필 팝업 · 북마크 · 첨부파일 펼침 상태
     const [profileMemberSeq, setProfileMemberSeq] = useState(null);   // 팝업에 띄울 회원 번호 (null이면 닫힘)
     const [bookmarked, setBookmarked] = useState(false);              // 내가 북마크한 글인지
     const [bookmarkBusy, setBookmarkBusy] = useState(false);          // 북마크 중복 클릭 방지
+    const [showAllFiles, setShowAllFiles] = useState(false);          // 첨부파일 전부 펼쳤는지
 
     // 익명게시판 글인지 (CATEGORY가 아니라 BOARD_TYPE으로 판단)
     const isAnonPost = post?.boardType === 'ANON';
@@ -68,16 +76,14 @@ function PostDetail() {
     // 이 글이 속한 게시판 주소 (목록 · 수정 이동용)
     const boardPath = isAnonPost ? '/post/anon' : '/post/free';
 
-    // 내 글인지: 서버가 mine을 주면 그 값, 아니면 아이디 비교 (서버 수정 전 호환)
-    const isMine = !!loginId && (post?.mine ?? post?.loginId === loginId);
+    // 내 글인지 (서버가 토큰으로 계산한 mine 값)
+    const isMine = Boolean(token && post?.mine);
 
-    // 내 댓글인지: 서버가 mine을 주면 그 값, 아니면 아이디 비교
-    const isMyComment = (c) =>
-        !!loginId && c.isDeleted !== 'Y' && (c.mine ?? c.loginId === loginId);
+    // 내 댓글인지 (서버가 토큰으로 계산한 mine 값)
+    const isMyComment = (c) => Boolean(token && c.isDeleted !== 'Y' && c.mine);
 
-    // 글쓴이가 단 댓글인지: 서버가 writer를 주면 그 값, 아니면 아이디 비교
-    const isWriterComment = (c) =>
-        c.writer ?? (!!post?.loginId && c.loginId === post.loginId);
+    // 글쓴이가 단 댓글인지 (서버가 계산한 writer 값)
+    const isWriterComment = (c) => Boolean(c.writer);
 
     // 화면에 보일 이름 (익명게시판이면 무조건 '익명')
     const postWriterName = isAnonPost ? ANON_NAME : post?.writerName;
@@ -86,59 +92,95 @@ function PostDetail() {
     // 게시글이 수정된 적 있는지 (등록 시각과 수정 시각이 다르면)
     const postEdited = post && post.updatedAt && formatDate(post.updatedAt) !== formatDate(post.createdAt);
 
+    /* ===================== 공통 ===================== */
+
+    // 토큰 없음 · 만료 · 위조 시 인증 정보 정리 후 로그인 화면으로 이동 (중복 알림 방지)
+    const redirectToLogin = (message, shouldLogout = false) => {
+        if (redirectedRef.current) return;
+        redirectedRef.current = true;
+        if (shouldLogout) logout();
+        toast.warning(message);
+        navigate('/login', { replace: true });
+    };
+
     /* ===================== 데이터 불러오기 ===================== */
 
-    // 처음 들어올 때와 댓글 등록/수정/삭제 후에 다시 불러오기 위해 함수로 분리
-    // loginId를 같이 보내야 서버가 '내 댓글'(mine)을 계산할 수 있음
+    // 댓글 등록/수정/삭제 후 다시 불러오기 (토큰 헤더 자동 전송)
     const loadComments = () => {
-        Client.get(`/api/posts/${id}/comments`, { params: { loginId } })
+        if (!token) return;
+        Client.get(`/api/posts/${id}/comments`)
             .then((res) => setComments(res.data))
-            .catch((err) => console.error(err));
+            .catch((err) => {
+                if (err.response?.status === 401) {
+                    redirectToLogin('로그인이 만료되었거나 유효하지 않습니다. 다시 로그인해 주세요.', true);
+                    return;
+                }
+                console.error(err);
+            });
     };
 
     useEffect(() => {
-        // loginId를 같이 보내야 서버가 '내 글'(mine)을 계산할 수 있음
-        Client.get(`/api/posts/${id}`, { params: { loginId } })
-            .then((res) => setPost(res.data))
-            .catch((err) => {
-                console.error(err);
-                setPost(null);
-            });
-
-        Client.get(`/api/posts/${id}/files`)
-            .then((res) => setFiles(res.data))
-            .catch((err) => console.error(err));
-
-        loadComments();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [id, loginId]);
-
-    // 내가 추천했는지
-    useEffect(() => {
-        if (!loginId) return;
-        Client.get(`/api/posts/${id}/recommend`, { params: { loginId } })
-            .then((res) => setHasLiked(res.data.liked))
-            .catch((err) => console.error(err));
-    }, [id, loginId]);
-
-    // 🔖 내가 북마크했는지 (토큰 방식 → loginId 안 보냄)
-    useEffect(() => {
+        // 1) 토큰이 없으면 URL 직접 접근(/post/detail/:id) 즉시 차단 → 로그인 화면으로
         if (!token) {
-            setBookmarked(false);
+            redirectToLogin('로그인이 필요한 서비스입니다.');
             return;
         }
-        Client.get(`/api/bookmarks/posts/${id}`)
-            .then((res) => setBookmarked(res.data.bookmarked))
-            .catch((err) => console.error(err));
-    }, [id, token]);
+        redirectedRef.current = false;
 
-    /* ===================== 공통 ===================== */
+        let cancelled = false;
+
+        // 2) 서버에서 JWT 토큰 검증 후 게시글 상세 + 첨부파일 · 댓글 · 추천 · 북마크 조회
+        Client.get(`/api/posts/${id}`)
+            .then((res) => {
+                if (cancelled) return;
+                setPost(res.data);
+                setShowAllFiles(false);   // 다른 글로 이동하면 첨부파일 다시 접기
+
+                return Promise.allSettled([
+                    Client.get(`/api/posts/${id}/files`),
+                    Client.get(`/api/posts/${id}/comments`),
+                    Client.get(`/api/posts/${id}/recommend`),
+                    Client.get(`/api/bookmarks/posts/${id}`),
+                ]).then(([filesRes, commentsRes, recommendRes, bookmarkRes]) => {
+                    if (cancelled) return;
+
+                    const responses = [filesRes, commentsRes, recommendRes, bookmarkRes];
+                    if (responses.some((r) => r.status === 'rejected' && r.reason?.response?.status === 401)) {
+                        redirectToLogin('로그인이 만료되었거나 유효하지 않습니다. 다시 로그인해 주세요.', true);
+                        return;
+                    }
+
+                    setFiles(filesRes.status === 'fulfilled' ? filesRes.value.data : []);
+                    setComments(commentsRes.status === 'fulfilled' ? commentsRes.value.data : []);
+                    setHasLiked(recommendRes.status === 'fulfilled' ? Boolean(recommendRes.value.data?.liked) : false);
+                    setBookmarked(bookmarkRes.status === 'fulfilled' ? Boolean(bookmarkRes.value.data?.bookmarked) : false);
+                });
+            })
+            .catch((err) => {
+                if (cancelled) return;
+                if (err.response?.status === 401) {
+                    redirectToLogin('로그인이 만료되었거나 유효하지 않습니다. 다시 로그인해 주세요.', true);
+                    return;
+                }
+                console.error(err);
+                setPost(null);
+                setFiles([]);
+                setComments([]);
+                setHasLiked(false);
+                setBookmarked(false);
+            })
+            .finally(() => {
+                if (!cancelled) setLoadedKey(requestKey);
+            });
+
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [id, token]);
 
     // 로그인 안 했으면 알림 후 로그인 페이지로
     const requireLogin = (message) => {
         if (token) return true;
-        toast.warning(message);
-        navigate('/login');
+        redirectToLogin(message);
         return false;
     };
 
@@ -156,8 +198,7 @@ function PostDetail() {
         console.error(err);
         const status = err.response?.status;
         if (status === 401) {
-            toast.error('로그인 정보가 없습니다. 다시 로그인해 주세요.');
-            navigate('/login');
+            redirectToLogin('로그인 정보가 만료되었습니다. 다시 로그인해 주세요.', true);
         } else if (status === 403) {
             toast.error('본인이 작성한 댓글만 수정/삭제할 수 있습니다.');
         } else if (status === 404) {
@@ -189,7 +230,7 @@ function PostDetail() {
         if (submitting) return;
         setSubmitting(true);
         try {
-            await Client.post(`/api/posts/${id}/comments`, { loginId, content });
+            await Client.post(`/api/posts/${id}/comments`, { content });
             toast.success('댓글이 등록되었습니다.');
             setCommentText('');
             loadComments();
@@ -220,7 +261,6 @@ function PostDetail() {
         setSubmitting(true);
         try {
             await Client.post(`/api/posts/${id}/comments`, {
-                loginId,
                 content,
                 parentPostCommentSeq: parentSeq,
             });
@@ -262,7 +302,7 @@ function PostDetail() {
         if (submitting) return;
         setSubmitting(true);
         try {
-            await Client.put(`/api/posts/${id}/comments/${comment.postCommentSeq}`, { loginId, content });
+            await Client.put(`/api/posts/${id}/comments/${comment.postCommentSeq}`, { content });
             toast.success('댓글이 수정되었습니다.');
             cancelEdit();
             loadComments();
@@ -279,9 +319,7 @@ function PostDetail() {
         const isReply = comment.parentPostCommentSeq != null;
         if (!window.confirm(isReply ? '답글을 삭제하시겠습니까?' : '댓글을 삭제하시겠습니까?')) return;
         try {
-            await Client.delete(`/api/posts/${id}/comments/${comment.postCommentSeq}`, {
-                params: { loginId },
-            });
+            await Client.delete(`/api/posts/${id}/comments/${comment.postCommentSeq}`);
             toast.success(isReply ? '답글이 삭제되었습니다.' : '댓글이 삭제되었습니다.');
             if (editingId === comment.postCommentSeq) cancelEdit();
             if (replyToId === comment.postCommentSeq) setReplyToId(null);
@@ -304,19 +342,23 @@ function PostDetail() {
         if (!requireLogin('로그인한 회원만 삭제가능합니다.')) return;
         if (!window.confirm('게시글을 삭제하시겠습니까?')) return;
         try {
-            await Client.delete(`/api/posts/${id}`, { params: { loginId } });
+            await Client.delete(`/api/posts/${id}`);
             toast.success('게시글이 삭제되었습니다.');
             navigate(boardPath);   // 원래 게시판 목록으로
         } catch (err) {
             console.error(err);
-            toast.error('게시글을 삭제할 수 없습니다.');
+            if (err.response?.status === 401) {
+                redirectToLogin('로그인 정보가 만료되었습니다. 다시 로그인해 주세요.', true);
+            } else {
+                toast.error('게시글을 삭제할 수 없습니다.');
+            }
         }
     };
 
     const handleToggleLike = async () => {
         if (!requireLogin('로그인한 회원만 추천할 수 있습니다.')) return;
         try {
-            const res = await Client.post(`/api/posts/${id}/recommend`, null, { params: { loginId } });
+            const res = await Client.post(`/api/posts/${id}/recommend`);
             setHasLiked(res.data.liked);
             setPost((prev) => ({ ...prev, recommendCount: res.data.recommendCount }));
             if (res.data.liked) {
@@ -326,7 +368,11 @@ function PostDetail() {
             }
         } catch (err) {
             console.error(err);
-            toast.error('추천 처리에 실패했습니다.');
+            if (err.response?.status === 401) {
+                redirectToLogin('로그인 정보가 만료되었습니다. 다시 로그인해 주세요.', true);
+            } else {
+                toast.error('추천 처리에 실패했습니다.');
+            }
         }
     };
 
@@ -347,8 +393,7 @@ function PostDetail() {
             console.error(err);
             const status = err.response?.status;
             if (status === 401) {
-                toast.error('로그인 정보가 없습니다. 다시 로그인해 주세요.');
-                navigate('/login');
+                redirectToLogin('로그인 정보가 만료되었습니다. 다시 로그인해 주세요.', true);
             } else if (status === 404) {
                 toast.error('삭제되었거나 존재하지 않는 게시글입니다.');
             } else {
@@ -364,7 +409,6 @@ function PostDetail() {
         try {
             // 서버에 파일 요청 (파일 덩어리로 받기)
             const res = await Client.get(`/api/posts/files/${file.postFileSeq}/download`, {
-                params: { loginId },
                 responseType: 'blob',
             });
             const url = window.URL.createObjectURL(res.data);
@@ -378,7 +422,11 @@ function PostDetail() {
             toast.success(`'${file.originalName}' 다운로드를 시작합니다.`);
         } catch (err) {
             console.error(err);
-            toast.error('다운로드에 실패했습니다.');
+            if (err.response?.status === 401) {
+                redirectToLogin('로그인 정보가 만료되었습니다. 다시 로그인해 주세요.', true);
+            } else {
+                toast.error('다운로드에 실패했습니다.');
+            }
         }
     };
 
@@ -492,6 +540,20 @@ function PostDetail() {
 
     /* ===================== 화면 ===================== */
 
+    // 토큰이 없으면 렌더링하지 않고 로그인 페이지로 이동
+    if (!token) return null;
+
+    // 토큰 검증 및 게시글 불러오는 중
+    if (loading) {
+        return (
+            <div className={styles.detailCard}>
+                <div className={styles.emptyState}>
+                    <span>게시글을 불러오는 중...</span>
+                </div>
+            </div>
+        );
+    }
+
     // 글이 없을 때
     if (!post) {
         return (
@@ -551,9 +613,9 @@ function PostDetail() {
                     </div>
                 </div>
 
-                    {/* 오른쪽 위: ⭐ 북마크 + 목록으로 (가로 한 줄) */}
+                {/* 오른쪽 위: ⭐ 북마크 + 목록으로 (가로 한 줄) */}
                 <div className={styles.headerActions}>
-                   <button
+                    <button
                         type="button"
                         className={`${styles.bookmarkBtn} ${bookmarked ? styles.bookmarkBtnActive : ''}`}
                         onClick={handleToggleBookmark}
@@ -575,29 +637,6 @@ function PostDetail() {
 
             {/* 본문 */}
             <div className={styles.detailContent}>{post.content}</div>
-
-            {/* 첨부파일 목록 */}
-            {files.length > 0 && (
-                <div className={styles.attachedFileBox}>
-                    <strong>
-                        <i className="fa-solid fa-paperclip"></i> 첨부파일 {files.length}개
-                    </strong>
-                    {files.map((f) => (
-                        <div key={f.postFileSeq} className={styles.attachedFileRow}>
-                            <i className={f.fileType === 'IMAGE' ? 'fa-regular fa-image' : 'fa-regular fa-file-pdf'}></i>
-                            <a
-                                href="#"
-                                className={styles.attachedFileLink}
-                                onClick={(e) => { e.preventDefault(); handleDownLoad(f); }}
-                                title="클릭하면 다운로드됩니다"
-                            >
-                                {f.originalName}
-                            </a>
-                            <span className={styles.attachedFileSize}>({Math.ceil(f.fileSize / 1024)}KB)</span>
-                        </div>
-                    ))}
-                </div>
-            )}
 
             {/* 추천 버튼 */}
             <div className={styles.likeSection}>
@@ -631,6 +670,43 @@ function PostDetail() {
                     <ReportButton targetType="POST" targetSeq={post.postSeq ?? Number(id)} />
                 )}
             </div>
+
+            {/* 📎 첨부파일 목록 (댓글 바로 위, 많으면 펼쳐보기) */}
+            {files.length > 0 && (
+                <div className={styles.attachedFileBox}>
+                    <strong>
+                        <i className="fa-solid fa-paperclip"></i> 첨부파일 {files.length}개
+                    </strong>
+
+                    {(showAllFiles ? files : files.slice(0, FILE_PREVIEW_COUNT)).map((f) => (
+                        <div key={f.postFileSeq} className={styles.attachedFileRow}>
+                            <i className={f.fileType === 'IMAGE' ? 'fa-regular fa-image' : 'fa-regular fa-file-pdf'}></i>
+                            <a
+                                href="#"
+                                className={styles.attachedFileLink}
+                                onClick={(e) => { e.preventDefault(); handleDownLoad(f); }}
+                                title="클릭하면 다운로드됩니다"
+                            >
+                                {f.originalName}
+                            </a>
+                            <span className={styles.attachedFileSize}>({Math.ceil(f.fileSize / 1024)}KB)</span>
+                        </div>
+                    ))}
+
+                    {files.length > FILE_PREVIEW_COUNT && (
+                        <button
+                            type="button"
+                            className={styles.fileToggleBtn}
+                            onClick={() => setShowAllFiles((prev) => !prev)}
+                            aria-expanded={showAllFiles}
+                        >
+                            {showAllFiles
+                                ? '▲ 접기'
+                                : `▼ 나머지 ${files.length - FILE_PREVIEW_COUNT}개 펼쳐보기`}
+                        </button>
+                    )}
+                </div>
+            )}
 
             {/* 댓글 영역 */}
             <div className={styles.commentSection}>

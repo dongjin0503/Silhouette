@@ -77,18 +77,18 @@ public class PostCommentService {
 		return dto.getPostCommentSeq();
 	}
 
-	// ===================== 댓글 목록 (트리 구조) =====================
+	// ===================== 댓글 목록 (트리 구조, 로그인 회원만) =====================
 	public List<PostCommentDTO> selectComments(Long postSeq, String authorization) {
+		// 로그인 회원 토큰 검증 (토큰 없음 · 만료 · 위조 · 탈퇴 회원이면 401)
+		AuthMemberDTO viewer = authMemberService.loginMember(authorization);
+		Long viewerSeq = viewer.getMemberSeq();
+
 		checkActivePost(postSeq);
 
 		// 글 정보 (글쓴이 회원번호 · 게시판 구분)
 		PostDTO post = postDAO.selectPostForEdit(postSeq);
 		Long postWriterSeq = post == null ? null : post.getMemberSeq();
 		boolean anon = post != null && BOARD_ANON.equals(post.getBoardType());
-
-		// 보는 사람 (로그인 안 했으면 null)
-		AuthMemberDTO viewer = authMemberService.loginMemberOrNull(authorization);
-		Long viewerSeq = viewer == null ? null : viewer.getMemberSeq();
 
 		List<PostCommentDTO> all = postCommentDAO.selectComment(postSeq);
 
