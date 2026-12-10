@@ -1,0 +1,5 @@
+waiters,trials,before_pairs,after_pairs,before_avg_mutual,after_avg_mutual,before_pairs_ge80_pct,after_pairs_ge80_pct
+100,20,44.5,41.6,86.50,89.22,67.8,76.6
+500,20,241.6,238.6,90.87,91.20,81.7,82.1
+1000,20,486.5,475.3,92.98,93.47,87.2,88.1
+2000,20,970.9,960.6,94.98,94.77,92.1,90.9
