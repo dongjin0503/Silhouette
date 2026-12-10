@@ -1,10 +1,12 @@
 import Client from './client';
 
 // 이상형 매칭 신청 → { status: 'MATCHED' | 'WAITING', partnerSeq, idealMatchingSeq, chatRoomSeq, score }
+// 신청하면 대기열에 등록만 되고(WAITING), 서버가 5초마다 대기자 전체를 한 번에 짝지음
+// 성사되면 WebSocket /sub/user/{id}/match 로 { matchType: 'IDEAL', status: 'MATCHED', chatRoomSeq } 알림
 // MATCHED면 채팅방이 이미 만들어져 있음 → /chatting/{chatRoomSeq}로 이동
 export const startIdealMatch = () => Client.post('/matching/ideal/start');
 
-// 매칭 상태 확인 (대기 중일 때 주기적으로 호출) → status: 'WAITING' | 'MATCHED' | 'IDLE'(대기열에 없음)
+// 매칭 상태 확인 (알림을 받았을 때 + 대기 중 20초마다 호출, 서버는 대기열 행만 조회) → status: 'WAITING' | 'MATCHED' | 'IDLE'(대기열에 없음)
 //   | 'NO_TICKET'(대기 중 매칭권이 없어져 대기 종료)
 // 매칭 신청 시 매칭권이 없으면 402
 export const getIdealMatchStatus = () => Client.get('/matching/ideal/status');

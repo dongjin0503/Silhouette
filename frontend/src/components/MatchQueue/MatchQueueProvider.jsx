@@ -148,7 +148,71 @@ export default function MatchQueueProvider({ children }) {
     }
   }, [handleIdealMatched]);
 
-  // 이상형 매칭 3초 주기 폴링 (모든 페이지에서 유지)
+  // 이상형 대기 종료 (매칭권 없음 / 연결 끊김으로 취소됨)
+  const stopIdealWaiting = useCallback(() => {
+    isIdealWaitingRef.current = false;
+    setIsIdealMatching(false);
+    setIsMinimized(false);
+  }, []);
+
+  // 상태 확인 결과 처리 (WebSocket 알림을 받았을 때 + 20초 주기 확인)
+  // 반환값: 대기가 끝났으면 true
+  const applyIdealStatus = useCallback(
+    (data) => {
+      if (data.status === 'MATCHED') {
+        handleIdealMatched(data);
+        return true;
+      }
+      if (data.status === 'NO_TICKET') {
+        stopIdealWaiting();
+        askBuyTicket('매칭권이 없어 매칭 대기가 종료됐어요.');
+        return true;
+      }
+      if (data.status === 'IDLE') {
+        stopIdealWaiting();
+        window.dispatchEvent(new Event('silhouette-ticket-updated'));
+        toast.warning('연결이 오래 끊겨 매칭 대기가 취소됐어요. 다시 신청해 주세요.');
+        return true;
+      }
+      return false;
+    },
+    [handleIdealMatched, stopIdealWaiting, askBuyTicket]
+  );
+
+  // 이상형 매칭 결과 알림 (/sub/user/{id}/match, matchType: 'IDEAL')
+  // 서버가 5초마다 대기자 전체를 한 번에 짝짓고, 성사되면 바로 알려줌
+  // MATCHED면 상태 확인을 한 번 호출해 결과를 받아감 (서버 대기열 정리 + 채팅방 번호 확인)
+  const handleIdealPush = useCallback(
+    async (response) => {
+      if (!isIdealWaitingRef.current) return;
+
+      if (response.status === 'NO_TICKET') {
+        applyIdealStatus({ status: 'NO_TICKET' });
+        return;
+      }
+      if (response.status !== 'MATCHED') return;
+
+      try {
+        const { data } = await getIdealMatchStatus();
+        if (applyIdealStatus(data)) return;
+      } catch {
+        // 상태 확인이 실패해도 채팅방은 이미 만들어져 있으므로 알림의 방 번호로 이동
+      }
+      handleIdealMatched({ chatRoomSeq: response.chatRoomSeq });
+    },
+    [applyIdealStatus, handleIdealMatched]
+  );
+
+  // STOMP 구독 콜백은 연결할 때 한 번만 만들어지므로 최신 처리 함수를 ref로 넘김
+  const handleIdealPushRef = useRef(handleIdealPush);
+  useEffect(() => {
+    handleIdealPushRef.current = handleIdealPush;
+  }, [handleIdealPush]);
+
+  // 이상형 매칭 20초 주기 상태 확인 (모든 페이지에서 유지)
+  // - 매칭 결과는 WebSocket으로 받으므로, 이 확인은 알림을 놓쳤을 때의 대비용
+  // - 서버에는 "아직 화면을 보고 있음" 신호도 됨 (90초 동안 없으면 나간 대기자로 정리)
+  // - 서버는 대기열 행 1개만 조회함 (예전 3초 폴링은 매번 후보 조회 쿼리를 실행했음)
   useEffect(() => {
     if (!isIdealMatching) return undefined;
 
@@ -157,38 +221,22 @@ export default function MatchQueueProvider({ children }) {
     const timer = setInterval(async () => {
       try {
         const { data } = await getIdealMatchStatus();
-        if (stopped) return;
+        if (stopped || !isIdealWaitingRef.current) return;
 
-        if (data.status === 'MATCHED') {
+        if (applyIdealStatus(data)) {
           stopped = true;
           clearInterval(timer);
-          handleIdealMatched(data);
-        } else if (data.status === 'NO_TICKET') {
-          stopped = true;
-          clearInterval(timer);
-          isIdealWaitingRef.current = false;
-          setIsIdealMatching(false);
-          setIsMinimized(false);
-          askBuyTicket('매칭권이 없어 매칭 대기가 종료됐어요.');
-        } else if (data.status === 'IDLE') {
-          stopped = true;
-          clearInterval(timer);
-          isIdealWaitingRef.current = false;
-          setIsIdealMatching(false);
-          setIsMinimized(false);
-          window.dispatchEvent(new Event('silhouette-ticket-updated'));
-          toast.warning('연결이 오래 끊겨 매칭 대기가 취소됐어요. 다시 신청해 주세요.');
         }
       } catch {
         // 일시적 오류는 다음 주기에 재확인
       }
-    }, 3000);
+    }, 20000);
 
     return () => {
       stopped = true;
       clearInterval(timer);
     };
-  }, [isIdealMatching, handleIdealMatched, askBuyTicket]);
+  }, [isIdealMatching, applyIdealStatus]);
 
   // 브라우저 창을 닫거나 새로고침하면 이상형 대기열 정리
   useEffect(() => {
@@ -208,7 +256,7 @@ export default function MatchQueueProvider({ children }) {
     return () => window.removeEventListener('beforeunload', cancelOnUnload);
   }, [isIdealMatching]);
 
-  // 블라인드 매칭 STOMP 연결 (모든 페이지에서 유지)
+  // 블라인드 · 이상형 매칭 결과 STOMP 연결 (모든 페이지에서 유지)
   useEffect(() => {
     if (!token) return undefined;
 
@@ -225,6 +273,12 @@ export default function MatchQueueProvider({ children }) {
           client.subscribe(`/sub/user/${id}/match`, (message) => {
             try {
               const response = JSON.parse(message.body);
+
+              // 이상형 매칭 알림은 따로 처리 (블라인드 알림과 같은 주소를 씀)
+              if (response.matchType === 'IDEAL') {
+                handleIdealPushRef.current(response);
+                return;
+              }
 
               if (response.status === 'MATCHED' && response.roomSeq) {
                 isBlindWaitingRef.current = false;

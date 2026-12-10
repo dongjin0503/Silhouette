@@ -65,15 +65,23 @@ public class IdealMatchingDAO {
         return mybatis.update(NS + "updateQueueMatched", param);
     }
 
-    // ===== 후보 선정 =====
+    // ===== 일괄 매칭 =====
 
-    // 조건 + 기준점 통과한 후보 중 최고 점수 1명 (없으면 null)
-    // waitedSec: 내가 대기한 시간(초). 길수록 기준점이 낮아짐
-    public IdealCandidateDTO selectCandidate(int memberSeq, long waitedSec) {
-        Map<String, Object> param = new HashMap<>();
-        param.put("memberSeq", memberSeq);
-        param.put("waitedSec", waitedSec);
-        return mybatis.selectOne(NS + "selectCandidate", param);
+    // 대기 중인 회원 전체 + 프로필 + 이상형 (대기 시작 순서대로)
+    public List<IdealWaiterDTO> selectBatchWaiters() {
+        return mybatis.selectList(NS + "selectBatchWaiters");
+    }
+
+    // 대기자끼리 짝지으면 안 되는 관계 (차단·친구·최근 7일 매칭)
+    // 두 회원 번호를 하나의 key로 만든 값 (IdealPairMatcher.key와 같은 규칙)
+    public List<Long> selectBatchExcludedPairs() {
+        return mybatis.selectList(NS + "selectBatchExcludedPairs");
+    }
+
+    // 점수 가중치와 기준점 설정
+    public IdealScoreConfig selectScoreConfig() {
+        IdealScoreConfig cfg = mybatis.selectOne(NS + "selectScoreConfig");
+        return cfg == null ? new IdealScoreConfig() : cfg;
     }
 
     // ===== 매칭 확정 + 채팅방 생성 =====
