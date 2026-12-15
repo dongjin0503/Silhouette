@@ -126,6 +126,14 @@ Silhouette/
 └── README.md
 ```
 
+## 프로젝트 이후 고도화
+
+팀 프로젝트 종료 후 개인적으로 진행한 고도화 작업입니다. `main`에는 병합하지 않고 별도 브랜치에 보관합니다.
+
+| 작업 | 내용 | 기간 | 문서 |
+|---|---|---|---|
+| 이상형 매칭 일괄 처리 | 대기자별 반복 조회(N²) 구조를 5초 주기 일괄 매칭으로 변경, 성능 측정 및 비교 | 2026.12.03 ~ 2026.12.11 | [보고서](https://github.com/dongjin0503/Silhouette/tree/version2/hyeonsu-ideal-batch-matching/docs/version2/ideal-batch-matching) |
+
 ## 팀원
 
 | 이름 | 역할 | 담당 기능 | GitHub |
@@ -273,3 +281,4 @@ dongjin0503/Silhouette (원본)
 - [DB 스키마](./DATABASE.md)
 - [협업 컨벤션](./CONVENTION.md)
 - [트러블슈팅 기록](./TROUBLESHOOTING.md)
+- [고도화 보고서: 이상형 매칭 일괄 처리](https://github.com/dongjin0503/Silhouette/tree/version2/hyeonsu-ideal-batch-matching/docs/version2/ideal-batch-matching) (`version2/hyeonsu-ideal-batch-matching` 브랜치)
